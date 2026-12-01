@@ -207,3 +207,32 @@ def test_401_is_reported_as_authentication_not_an_address_error():
         with pytest.raises(RoutingError,match='menolak API key') as error:
             api.geocode('Alamat contoh')
         assert 'bukan kesalahan alamat' in str(error.value)
+
+
+def test_clinic_options_list_shortlisted_clinics_by_reviews(in_memory_engine):
+    from src.models import Base, ClinicCandidate
+    from src.planning.ui import _clinic_options
+    from sqlalchemy.orm import Session
+
+    Base.metadata.create_all(in_memory_engine)
+    with Session(in_memory_engine) as s:
+        s.add_all([
+            ClinicCandidate(place_id='a', name='Glow A', area='Tebet', lat=-6.2, lon=106.8,
+                            category='klinik_kecantikan', category_confidence='high', review_count=10),
+            ClinicCandidate(place_id='b', name='Derma B', area='Menteng', lat=-6.19, lon=106.83,
+                            category='klinik_kulit_sp', category_confidence='high', review_count=500),
+            ClinicCandidate(place_id='c', name='Salon C', area='Tebet', lat=-6.2, lon=106.8,
+                            category='beauty_nonmedis', category_confidence='high', review_count=900),
+            ClinicCandidate(place_id='d', name='No Coord', category='klinik_kecantikan',
+                            category_confidence='high'),
+        ])
+        s.commit()
+    options = _clinic_options(in_memory_engine)
+    assert list(options) == ['b', 'a']
+    assert options['b'].place_key == 'klinik-b'
+    assert '500 review' in options['b'].label and options['b'].label.endswith('[klinik]')
+
+
+def test_clinic_options_empty_without_table(in_memory_engine):
+    from src.planning.ui import _clinic_options
+    assert _clinic_options(in_memory_engine) == {}

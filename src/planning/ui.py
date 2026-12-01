@@ -1,7 +1,7 @@
 """Streamlit-native weekly planner. Network work happens only on explicit actions."""
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, time, timedelta
 import hashlib
 import json
@@ -12,6 +12,7 @@ import folium
 import pandas as pd
 import streamlit as st
 from streamlit_folium import st_folium
+from sqlalchemy import inspect as sa_inspect, text as sa_text
 from sqlalchemy.orm import Session
 
 from src.models import Hospital, HospitalPracticeMetrics, ScheduleSlot
@@ -62,6 +63,38 @@ def _school_rows(rows):
     for column in set(SCHOOL_COLUMNS) - {'Pilih', 'Latitude', 'Longitude', *MONEY_COLUMNS}:
         frame[column] = frame[column].fillna('').astype(str)
     return frame
+
+
+@dataclass(frozen=True)
+class ClinicSite:
+    """Klinik kandidat dengan atribut yang dipakai planner seperti RS."""
+    place_key: str
+    name: str
+    lat: float
+    lon: float
+    label: str
+    display_alias: str | None = None
+
+
+def _clinic_options(engine) -> dict[str, ClinicSite]:
+    """Shortlist klinik dari discovery, review terbanyak dulu. Kosong bila tabel belum ada."""
+    try:
+        if 'clinic_candidates_raw' not in sa_inspect(engine).get_table_names():
+            return {}
+        with engine.connect() as conn:
+            rows = conn.execute(sa_text(
+                "select place_id, name, area, region, lat, lon, review_count from clinic_candidates_raw "
+                "where category in ('klinik_utama','klinik_kulit_sp','klinik_kecantikan') "
+                "and category_confidence in ('high','medium') and lat is not null and lon is not null "
+                "order by coalesce(review_count, -1) desc, name")).all()
+    except Exception:
+        return {}
+    out = {}
+    for pid, name, area, region, la, lo, rev in rows:
+        rev_txt = f' · {int(rev):,} review' if rev is not None else ''
+        out[pid] = ClinicSite(f'klinik-{pid}', name, float(la), float(lo),
+                              f'{name} · {area or region or "?"}{rev_txt} [klinik]')
+    return out
 
 
 def _gap_suggestions(engine, selected, duration):
@@ -169,12 +202,20 @@ def render_planner(engine):
                                   format_func=lambda i: f'{by_id[i].display_alias or by_id[i].name} · {by_id[i].kota_kab or "lokasi belum diketahui"}',
                                   max_selections=8, key='planner_hospitals')
     selected = [by_id[i] for i in selected_ids]
-    names = [h.display_alias or h.name for h in selected]
+    clinics = _clinic_options(engine)
+    clinic_ids = []
+    if clinics:
+        clinic_ids = st.multiselect(
+            'Klinik kandidat planner (dari tab Klinik)', options=list(clinics),
+            format_func=lambda k: clinics[k].label, max_selections=8, key='planner_clinics',
+            help='Diurutkan dari jumlah review terbanyak. Jadwal klinik belum terdata, jadi slotnya diisi manual.')
+    selected_clinics = [clinics[k] for k in clinic_ids]
     # Display names may repeat in the raw registry; use explicit city/ID labels for edits.
     labels = {f'{h.display_alias or h.name} [#{h.id}]': h for h in selected}
+    labels.update({c.label: c for c in selected_clinics})
     priority_rows = [{'RS': label, 'Prioritas (0–5)': 3} for label in labels]
     priorities = st.data_editor(pd.DataFrame(priority_rows, columns=['RS', 'Prioritas (0–5)']),
-                                hide_index=True, disabled=['RS'], key='planner_priorities_'+'_'.join(map(str, selected_ids)),
+                                hide_index=True, disabled=['RS'], key='planner_priorities_'+hashlib.sha256('|'.join(map(str, [*selected_ids, *clinic_ids])).encode()).hexdigest()[:12],
                                 column_config={'Prioritas (0–5)': st.column_config.NumberColumn(min_value=0, max_value=5, step=1)},
                                 width="stretch")
 
@@ -190,9 +231,11 @@ def render_planner(engine):
             st.rerun()
         else:
             st.info('Belum ada celah dari data yang cukup lengkap. Masukkan kandidat slot secara manual.')
+    if selected_clinics:
+        st.caption('Untuk klinik: tambahkan baris slot manual dan pilih kliniknya di kolom RS/Klinik.')
     raw_slots = st.data_editor(pd.DataFrame(st.session_state.get('planner_slot_base', []), columns=SLOT_COLUMNS),
                                num_rows='dynamic', hide_index=True, width="stretch", key=f'planner_slots_{revision}',
-                               column_config={'RS': st.column_config.SelectboxColumn(options=list(labels), required=True),
+                               column_config={'RS': st.column_config.SelectboxColumn('RS/Klinik', options=list(labels), required=True),
                                    'Hari': st.column_config.SelectboxColumn(options=list(DAYS), required=True),
                                    'Mulai': st.column_config.TextColumn(help='HH:MM, misalnya 16:00'),
                                    'Selesai': st.column_config.TextColumn(help='HH:MM, misalnya 19:00'),
@@ -277,6 +320,7 @@ def render_planner(engine):
                       school_budget or None, tuple(curricula), level.strip())
     weights = Weights(w_commute,w_hospital,w_hours,w_cost if school_enabled else 0,w_curriculum if curricula and school_enabled else 0)
     scenario = {'version':1, 'home':{'name':address,'lat':lat,'lon':lon}, 'hospital_ids':selected_ids,
+                'clinic_ids':clinic_ids,
                 'priorities':priorities.to_dict('records'), 'slots':raw_slots.to_dict('records'),
                 'schools_enabled':school_enabled, 'schools':raw_schools.to_dict('records'),
                 'school_days':school_days, 'week':str(week), 'constraints':asdict(cfg), 'weights':asdict(weights)}
@@ -290,18 +334,19 @@ def render_planner(engine):
         try:
             if lat is None or lon is None:
                 raise ValueError('Pilih lokasi rumah terlebih dahulu.')
-            if not selected:
-                raise ValueError('Pilih setidaknya satu RS kandidat.')
+            if not selected and not selected_clinics:
+                raise ValueError('Pilih setidaknya satu RS atau klinik kandidat.')
             if raw_slots.empty:
                 raise ValueError('Tambahkan kandidat slot praktik terlebih dahulu.')
             priority = {row['RS']:float(row['Prioritas (0–5)']) for row in priorities.to_dict('records')}
             slots = []
             for i,row in enumerate(raw_slots.to_dict('records')):
                 if row.get('RS') not in labels:
-                    raise ValueError(f'Baris slot {i+1}: pilih RS yang masih ada dalam kandidat.')
+                    raise ValueError(f'Baris slot {i+1}: pilih RS/klinik yang masih ada dalam kandidat.')
                 h = labels[row['RS']]
                 status = _text(row.get('Status')) or 'Usulan'
-                slots.append(Slot(str(i), Place(f'rs-{h.id}', h.display_alias or h.name, h.lat,h.lon),
+                place_id = h.place_key if isinstance(h, ClinicSite) else f'rs-{h.id}'
+                slots.append(Slot(str(i), Place(place_id, h.display_alias or h.name, h.lat,h.lon),
                                   DAYS.index(row['Hari']), minute(row['Mulai']),minute(row['Selesai']),
                                   priority[row['RS']], bool(row.get('Kunci')) if _present(row.get('Kunci')) else False, status))
                 if status == 'Praktik tetap':
