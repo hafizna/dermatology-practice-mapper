@@ -52,3 +52,10 @@ def test_fetch_all_excludes_purwakarta_and_rejects_pathology(monkeypatch):
     records = scraper.fetch_all_dermatology_doctors(jabodetabek_only=True)
     assert len(records) == 1
     assert records[0].raw_payload["branch_name"] == "Radjak Hospital Salemba"
+
+
+def test_whitespace_only_days_are_not_schedule_rows():
+    html = _listing_html().replace('class="col-md-8"></div>', 'class="col-md-8">  \n  </div>')
+    record = _parse_doctor_cards(html)[0]
+    assert len(record.raw_schedule_entries) == 2
+    assert all(entry['time_text'].strip() for entry in record.raw_schedule_entries)

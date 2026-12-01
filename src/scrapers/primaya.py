@@ -1,25 +1,11 @@
 """Primaya Hospital adapter — Fase 3.
 
-⚠️ KNOWN INCOMPLETE COVERAGE (confirmed 2026-08-08, accepted per user
-decision): the search endpoint's `not_in`-based pagination reliably
-returns the first ~28 dermatologists (in 3 calls of 10/10/8) then starts
-returning "No results!" with results_count=0 while full_results_count
-stays nonzero — i.e. the server-side query breaks rather than continuing
-or erroring cleanly. This happened consistently across multiple runs even
-after capping/windowing the not_in list (tried both an unbounded
-cumulative list and a 20-entry sliding window — see _NOT_IN_WINDOW and
-_fetch_dermatology_listing). Result ordering also appears non-
-deterministic between runs (different post_ids appear in call 2 across
-separate runs), which rules out a simple "resume from where we left off"
-fix. This is treated as a genuine limitation of Primaya's WordPress Ajax
-Search Pro setup, not a bug in this scraper — Primaya doctors/hospitals
-sourced from this adapter should be treated as PARTIAL coverage
-(confirmed ~28 of an unknown larger total, last seen full_results_count
-before breakage was 48 nationwide). Fase 4/6 must not assume this list is
-exhaustive; hospital-level data_status for Primaya branches should
-reflect that dermatologist counts here are a lower bound, not confirmed
-complete, until this is revisited (e.g. by querying per-city instead of
-"semua lokasi", which was not attempted here).
+BRANCH SEARCH (2026-10-15): national search previously stopped after
+~29 dermatologists while advertising more results. Fetches now discover
+hospital IDs from the official search-page filter, query each branch,
+and deduplicate doctor IDs before loading their schedules. Counts remain
+lower bounds: source omissions must not become confirmed absence, and
+ambiguous source hours must not be guessed.
 
 Reconnaissance (2026-08-08, via Playwright network capture per spec §3.7 —
 WordPress site, checked /wp-json/ first per §3.7 but the site's own custom
@@ -77,19 +63,11 @@ plugin's admin-ajax.php action, found by the user):
   re-fetched (from the search page's inline script) rather than hardcoded
   if the scraper is run on a different day — see NONCE caveat below.
 
-⚠️ NONCE CAVEAT: DERMATOLOGY_WPNONCE below is a value captured during
-recon and is NOT guaranteed to stay valid indefinitely. If schedule
-fetches start failing (HTTP 403 on ph_doctor_get_doctor), re-extract a
-fresh nonce from https://primayahospital.com/cari-jadwal-dokter/
-rather than hardcoding a new one blindly — ideally this should become
-a small "refresh nonce via one GET request" step in a future revision.
-Re-verified 2026-08-31: the site's inline config script id is now
-`module-doctor-js-extra` (`var ph_module_doctor = {...}`, previously
-assumed to be `ph_doctor`), and it exposes THREE separate nonces
-(`_wpnonce`, `doctor_nonce`, `profile_nonce`) — only `doctor_nonce`
-works for the `ph_doctor_get_doctor` ajax action (confirmed by testing
-all three against a real post_id; the other two 403). Look for
-`doctor_nonce` specifically, not the first `_wpnonce`-like value found.
+⚠️ TOKEN REFRESH (2026-10-15): schedule requests now read `doctor_nonce`
+from the official search page's `ph_module_doctor` config automatically,
+once per scraper instance. Missing/invalid config fails explicitly; no
+expired hardcoded token is used. `_wpnonce` and `profile_nonce` from that
+config belong to other actions and must not be substituted.
 
 Re-verify this structure before relying on it long-term (Appendix A
 caveat — site behavior can change without notice).
@@ -97,20 +75,20 @@ caveat — site behavior can change without notice).
 
 from __future__ import annotations
 
+import json
+import re
+
 from selectolax.parser import HTMLParser
 
 from src.logging_setup import get_logger
-from src.scrapers.base import BaseScraper, HospitalRef, RawDoctorRecord
+from src.scrapers.base import BaseScraper, HospitalRef, RawDoctorRecord, StructureChangedError
 
 log = get_logger(__name__)
 
 AJAX_URL = "https://primayahospital.com/wp-admin/admin-ajax.php"
 DERMATOLOGY_TERM_ID = "649"  # "Kulit dan Kelamin" taxonomy term id, found by user via cari-jadwal-dokter URL
 
-# Re-captured 2026-08-31 (the 2026-08-08 value started 403'ing — WordPress
-# nonces expire after ~24h, this needed a fresh extraction) — see NONCE
-# CAVEAT in module docstring for where/how to re-extract this.
-DERMATOLOGY_WPNONCE = "e996cca032"
+SEARCH_URL = "https://primayahospital.com/cari-jadwal-dokter/"
 
 # Max not_in[pagepost][] entries sent per listing call. Empirically, 25
 # entries worked and 28 broke the query (see _fetch_dermatology_listing
@@ -201,19 +179,22 @@ class PrimayaScraper(BaseScraper):
     requires_js = False  # plain POST endpoint; JS/Playwright only needed during recon to discover the not_in pagination mechanism
 
     def discover_hospitals(self) -> list[HospitalRef]:
-        raise NotImplementedError(
-            "Primaya discover_hospitals() tidak berdiri sendiri — gunakan "
-            "fetch_all_dermatology_doctors(), yang menemukan hospital DAN dokter "
-            "sekaligus dari listing yang ter-filter termset[spesialisasi]."
-        )
+        html = self._get_html(SEARCH_URL, hospital_slug="_group", cache_key="branch_filters")
+        tree = HTMLParser(html)
+        options = tree.css("select#hospital-filter-asp option")
+        hospitals = [
+            HospitalRef(name=node.text(strip=True), url=SEARCH_URL, slug=node.attributes["value"])
+            for node in options if node.attributes.get("value")
+        ]
+        if not hospitals:
+            raise StructureChangedError("Primaya official hospital filter missing")
+        return hospitals
 
     def fetch_doctors(self, hospital: HospitalRef) -> list[RawDoctorRecord]:
-        raise NotImplementedError(
-            "Primaya fetch_doctors(hospital) tidak dipakai langsung — gunakan "
-            "fetch_all_dermatology_doctors()."
-        )
+        cards = self._fetch_dermatology_listing(hospital_id=hospital.slug)
+        return self._records_from_cards(cards, jabodetabek_only=False, hospital=hospital)
 
-    def _fetch_dermatology_listing(self) -> list[dict]:
+    def _fetch_dermatology_listing(self, *, hospital_id: str | None = None) -> list[dict]:
         """Walk the not_in-based cumulative pagination until the server
         stops returning new doctors (spec §9 Fase 2/3 caching principle
         applies per-call, but each call's `options` string differs by
@@ -239,7 +220,7 @@ class PrimayaScraper(BaseScraper):
 
         while True:
             not_in_window = seen_post_ids[-_NOT_IN_WINDOW:]
-            options = _BASE_OPTIONS
+            options = _BASE_OPTIONS.replace("aspf[list_rs__3]=__any__", "aspf[list_rs__3]=" + (hospital_id or "__any__"))
             if not_in_window:
                 not_in_parts = "&".join(
                     f"not_in[pagepost][{i}]={pid}" for i, pid in enumerate(not_in_window)
@@ -249,7 +230,7 @@ class PrimayaScraper(BaseScraper):
             payload = self._post_json(
                 AJAX_URL,
                 hospital_slug="_group",
-                cache_key=f"listing_call_{call_num}",
+                cache_key=f"listing_branch_{hospital_id}_call_{call_num}" if hospital_id else f"listing_call_{call_num}",
                 data={
                     "action": "ajaxsearchpro_search",
                     "aspp": "",
@@ -302,7 +283,23 @@ class PrimayaScraper(BaseScraper):
 
         return all_cards
 
-    def fetch_doctor_schedule(self, post_id: str) -> str:
+    def _get_doctor_nonce(self) -> str:
+        """Read the schedule action's current public token once per scraper."""
+        if getattr(self, "_doctor_nonce", None):
+            return self._doctor_nonce
+        html = self._get_html(SEARCH_URL, hospital_slug="_group", cache_key="nonce_page")
+        match = re.search(r"var\s+ph_module_doctor\s*=\s*(\{.*?\})\s*;", html, re.S)
+        try:
+            config = json.loads(match.group(1)) if match else {}
+        except ValueError as exc:
+            raise StructureChangedError("Primaya doctor config is not valid JSON") from exc
+        nonce = config.get("doctor_nonce")
+        if not isinstance(nonce, str) or not nonce.strip():
+            raise StructureChangedError("Primaya doctor_nonce missing from official search page")
+        self._doctor_nonce = nonce
+        return nonce
+
+    def fetch_doctor_schedule(self, post_id: str, *, selected_rs: str = "") -> str:
         """Fetch the per-doctor schedule HTML fragment. Returns raw HTML
         (not parsed) — Fase 4 parsing is responsible for extracting
         structured day/time/hospital data from it.
@@ -310,26 +307,41 @@ class PrimayaScraper(BaseScraper):
         payload = self._post_json(
             AJAX_URL,
             hospital_slug=post_id,
-            cache_key=f"schedule_{post_id}",
+            cache_key=f"schedule_{post_id}_branch_{selected_rs}" if selected_rs else f"schedule_{post_id}",
             data={
                 "action": "ph_doctor_get_doctor",
                 "post_id": post_id,
-                "_wpnonce": DERMATOLOGY_WPNONCE,
-                "selected_rs": "",
+                "_wpnonce": self._get_doctor_nonce(),
+                "selected_rs": selected_rs,
             },
         )
         return payload.get("data", "") or ""
 
     def fetch_all_dermatology_doctors(self, *, jabodetabek_only: bool = True) -> list[RawDoctorRecord]:
-        cards = self._fetch_dermatology_listing()
-        log.info("primaya_dermatology_doctors_found_network_wide", count=len(cards))
+        # Each branch has a small result set, avoiding the broken national
+        # exclusion pagination. Deduplicate doctors before fetching schedules.
+        cards_by_id = {}
+        for hospital in self.discover_hospitals():
+            for card in self._fetch_dermatology_listing(hospital_id=hospital.slug):
+                stored = cards_by_id.setdefault(card["post_id"], card)
+                branches = stored.setdefault("listing_hospitals", [])
+                if hospital.name not in branches:
+                    branches.append(hospital.name)
+        return self._records_from_cards(list(cards_by_id.values()), jabodetabek_only=jabodetabek_only)
 
+    def _records_from_cards(self, cards: list[dict], *, jabodetabek_only: bool,
+                            hospital: HospitalRef | None = None) -> list[RawDoctorRecord]:
         records: list[RawDoctorRecord] = []
         for card in cards:
             if jabodetabek_only and not _is_jabodetabek_location(card["location"]):
                 continue
 
-            schedule_html = self.fetch_doctor_schedule(card["post_id"])
+            if hospital:
+                schedule_html = self.fetch_doctor_schedule(card["post_id"], selected_rs=hospital.slug or "")
+                branch_evidence = {"listing_hospital": hospital.name}
+            else:
+                schedule_html = self.fetch_doctor_schedule(card["post_id"])
+                branch_evidence = {"listing_hospitals": card.get("listing_hospitals", [])}
 
             records.append(
                 RawDoctorRecord(
@@ -337,7 +349,7 @@ class PrimayaScraper(BaseScraper):
                     raw_credentials_text=card["name"],  # credentials embedded in name string
                     raw_schedule_entries=[{"raw_html": schedule_html}],  # HTML fragment, parsed in Fase 4
                     source_url=card["url"] or "",
-                    raw_payload={"card": card, "schedule_html": schedule_html},
+                    raw_payload={"card": card, "schedule_html": schedule_html, **branch_evidence},
                 )
             )
 

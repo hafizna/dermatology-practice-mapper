@@ -536,7 +536,15 @@ def _parse_primaya_day_rows(day_rows) -> list[ParsedScheduleSlot]:
         raw_time = raw_time_full.split("(")[0].strip()
 
         day = normalize_day_of_week(raw_day, source="primaya")
-        ranges = parse_time_range_text(raw_time)
+        # Official Primaya rows can explicitly label regular/executive
+        # sessions separated by punctuation. Split only when every part
+        # has a clinic label; unlabeled ambiguous ranges stay unguessed.
+        parts = re.split(r"\s*(?:[;|]|,(?=\s*Poli))\s*", raw_time, flags=re.I)
+        labelled = len(parts) > 1 and all(
+            re.match(r"Poli(?:klinik)?\s+(?:Reguler|Eksekutif)\b", part, re.I)
+            for part in parts
+        )
+        ranges = [r for part in (parts if labelled else [raw_time]) for r in parse_time_range_text(part)]
         for r in ranges:
             if day is None:
                 slots.append(ParsedScheduleSlot(None, None, None, f"{raw_day} {r.raw_text}", "low"))
@@ -642,6 +650,7 @@ _SOURCE_PARSERS = {
     "rs_premier": _parse_rs_premier,
     "columbia_asia": _parse_columbia_asia,
     "radjak": _parse_radjak,
+    "mandaya": lambda entries: _parse_freetext_day_time(entries, source="mandaya"),
     "eka": _parse_eka,
     "primaya": _parse_primaya,
     "sentra_medika": _parse_sentra_medika,

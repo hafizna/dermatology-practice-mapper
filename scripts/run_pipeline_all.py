@@ -32,6 +32,7 @@ from src.scrapers.brawijaya import BrawijayaScraper
 from src.scrapers.columbia_asia import ColumbiaAsiaScraper
 from src.scrapers.emc import EmcScraper
 from src.scrapers.hermina import HerminaScraper
+from src.scrapers.mandaya import MandayaScraper
 from src.scrapers.mayapada import MayapadaScraper
 from src.scrapers.mitra_keluarga import MitraKeluargaScraper
 from src.scrapers.pipeline import persist_raw_doctor_records
@@ -46,6 +47,7 @@ from src.scrapers.siloam import SiloamScraper
 # (source key, adapter, preferred_rank_group as stored in Hospital rows)
 NETWORK_SOURCES = [
     ("siloam", SiloamScraper, "Siloam"),
+    ("mandaya", MandayaScraper, "Mandaya"),
     ("mitra_keluarga", MitraKeluargaScraper, "Mitra Keluarga"),
     ("hermina", HerminaScraper, "Hermina"),
     ("primaya", PrimayaScraper, "Primaya"),
@@ -62,7 +64,19 @@ NETWORK_SOURCES = [
 ]
 
 
-def main() -> None:
+def main() -> bool:
+    """Returns True iff every source fetched successfully (no
+    FETCH FAILED entries) — the CI workflow uses this as the gate for
+    whether to publish the refreshed database, so a source that's
+    temporarily down never overwrites good production data with an
+    empty result for that group (see .github/workflows/refresh-data.yml).
+    """
+    # Check the manual input before clearing any existing clinical data.
+    eka_records = eka_module.fetch_all_dermatology_doctors(jabodetabek_only=True)
+    if not eka_records:
+        print("Eka snapshot missing or empty; database left unchanged; publish refused")
+        return False
+
     with session_scope() as session:
         n_slots = session.query(ScheduleSlot).delete()
         n_doctors = session.query(Doctor).delete()
@@ -90,7 +104,7 @@ def main() -> None:
     # Eka: manual snapshot, module-level function, no BaseScraper instance
     print("\n=== eka (manual snapshot) ===")
     try:
-        records = eka_module.fetch_all_dermatology_doctors(jabodetabek_only=True)
+        records = eka_records
         with session_scope() as session:
             summary = persist_raw_doctor_records(
                 session, records, source="eka", preferred_group="Eka Hospital"
@@ -131,6 +145,18 @@ def main() -> None:
         for n in sorted(unmatched_names):
             print(f"    - {n}")
 
+    failed_sources = [source for source, s in results.items() if "error" in s]
+    if failed_sources:
+        print(
+            f"\n  {len(failed_sources)} sumber GAGAL fetch ({', '.join(failed_sources)}) — "
+            "database TIDAK boleh dipublish dari hasil ini (grup yang gagal sudah dikosongkan "
+            "oleh delete di awal run tapi tidak berhasil diisi ulang)."
+        )
+        return False
+    return True
+
 
 if __name__ == "__main__":
-    main()
+    import sys
+
+    sys.exit(0 if main() else 1)

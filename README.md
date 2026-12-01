@@ -44,10 +44,29 @@ python -m src.cli --help
 python -m src.cli init-db
 python -m src.cli fetch-registry
 python -m src.cli scrape --group eka
+python -m src.cli scrape --group mandaya
 python -m src.cli scrape --all
 python -m src.cli compute-core
 python -m src.cli serve
 ```
+
+Adapter Mandaya mengambil dokter kulit dan jadwal dari pencarian resmi
+Mandaya Hospital Group. Cakupan Jabodetabek mencakup Mandaya Royal Hospital
+Puri; Karawang dikecualikan. Hasil pencarian yang tidak lengkap ditolak
+agar perubahan pagination tidak diam-diam mengurangi jumlah dokter.
+
+Untuk memperbarui dokter dan jadwal pada mapping RS yang sudah ada tanpa
+menghapus data dari sumber yang sedang gagal:
+
+```bash
+python scripts/refresh_existing_doctors.py
+```
+
+Perintah ini mengambil data live, membuat backup dan laporan di
+`data/processed/refresh_reports/`, memperbarui RS yang berhasil dicocokkan,
+serta menghitung ulang coverage dan skor. Cabang tanpa hasil terbaru dan
+snapshot manual Eka tetap dipertahankan dengan tanggal data sebelumnya.
+Upload database dan reboot dashboard online mengikuti `DEPLOY.md`.
 
 ## Struktur repo
 

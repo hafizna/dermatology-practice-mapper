@@ -20,6 +20,9 @@ FIXTURES = Path(__file__).parent / "fixtures"
 @pytest.fixture()
 def scraper(monkeypatch) -> PrimayaScraper:
     s = PrimayaScraper(use_cache=False)
+    s._doctor_nonce = "fixture-doctor-token"
+    from src.scrapers.base import HospitalRef
+    monkeypatch.setattr(s, "discover_hospitals", lambda: [HospitalRef(name="Primaya Test", url="https://example.org", slug="123")])
     call0 = json.loads((FIXTURES / "primaya_listing_call0.json").read_text(encoding="utf-8"))
     call1 = json.loads((FIXTURES / "primaya_listing_call1.json").read_text(encoding="utf-8"))
     schedule_html = (FIXTURES / "primaya_doctor_schedule.html").read_text(encoding="utf-8")
@@ -96,3 +99,44 @@ def test_is_jabodetabek_location_matching():
     assert _is_jabodetabek_location("Tangerang") is True
     assert _is_jabodetabek_location("Semarang") is False
     assert _is_jabodetabek_location("Makassar") is False
+
+
+
+def test_nonce_uses_doctor_token_and_fetches_once(monkeypatch):
+    scraper = PrimayaScraper(use_cache=False)
+    calls = []
+    def get_html(*args, **kwargs):
+        calls.append(args)
+        return 'var ph_module_doctor = {"_wpnonce":"wrong", "doctor_nonce":"fresh", "profile_nonce":"also-wrong"};'
+    monkeypatch.setattr(scraper, "_get_html", get_html)
+    sent = []
+    def post_json(*args, **kwargs):
+        sent.append(kwargs["data"])
+        return {"data": "schedule"}
+    monkeypatch.setattr(scraper, "_post_json", post_json)
+    assert scraper.fetch_doctor_schedule("1") == "schedule"
+    assert scraper.fetch_doctor_schedule("2") == "schedule"
+    assert len(calls) == 1
+    assert all(payload["_wpnonce"] == "fresh" for payload in sent)
+
+
+@pytest.mark.parametrize("html", ["<html>no config</html>", 'var ph_module_doctor = {"_wpnonce":"wrong"};'])
+def test_missing_doctor_nonce_fails_without_post(monkeypatch, html):
+    from src.scrapers.base import StructureChangedError
+    scraper = PrimayaScraper(use_cache=False)
+    monkeypatch.setattr(scraper, "_get_html", lambda *args, **kwargs: html)
+    with pytest.raises(StructureChangedError, match="doctor_nonce missing"):
+        scraper.fetch_doctor_schedule("1")
+
+
+def test_branch_filter_is_used_in_search_and_schedule(scraper):
+    from src.scrapers.base import HospitalRef
+    scraper.fetch_doctors(HospitalRef(name='Primaya Hospital Bekasi Utara', url='https://example.org', slug='4856'))
+    assert all('aspf[list_rs__3]=4856' in c['options'] for c in scraper._test_calls_made)
+
+
+def test_discover_hospitals_reads_official_filter(monkeypatch):
+    scraper = PrimayaScraper(use_cache=False)
+    monkeypatch.setattr(scraper, '_get_html', lambda *args, **kwargs: '<select id="hospital-filter-asp"><option value="">Semua</option><option value="6143">Primaya Hospital Karawang</option></select>')
+    hospitals = scraper.discover_hospitals()
+    assert [(h.name,h.slug) for h in hospitals] == [('Primaya Hospital Karawang','6143')]

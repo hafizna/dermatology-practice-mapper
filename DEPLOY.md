@@ -31,8 +31,28 @@ otomatis oleh dashboard saat start di server (lihat `src/deploy_data.py`).
 
 ## Refresh data (rutin, kapan pun kamu mau)
 
-Alur kerja: **jalankan pipeline lokal seperti biasa → publish database
-baru ke GitHub Release → reboot app di Streamlit Cloud**.
+Dua cara — keduanya berakhir di GitHub Release yang sama
+(`scripts/publish_database_release.py`), dan keduanya masih butuh
+**reboot manual app di Streamlit Cloud** sesudahnya (lihat catatan di
+bawah untuk alasannya).
+
+### Cara A — dari GitHub.com, tanpa terminal (Recommended)
+
+Tab **Actions** di repo ini → workflow **"Refresh dermatologist data"**
+→ tombol **"Run workflow"**. Ini menjalankan seluruh pipeline
+(`fetch-registry` → scrape semua sumber + persist → `compute-core` →
+publish ke GitHub Release) di server GitHub, tidak butuh mesin lokal
+atau Claude Code sama sekali. Juga jalan otomatis terjadwal setiap hari
+jam 03:00 WIB.
+
+**Publish hanya terjadi kalau SEMUA langkah sukses** — kalau satu
+sumber (situs RS) sedang down/berubah struktur saat run terjadwal,
+seluruh job gagal (lihat tab merah di Actions) dan database production
+TIDAK berubah, tetap pakai snapshot terakhir yang sukses. Ini sengaja:
+lebih baik data lama daripada satu grup RS mendadak terlihat 0 dokter
+karena situsnya kebetulan down saat itu.
+
+### Cara B — lokal (kalau perlu debug/investigasi manual dulu)
 
 ```bash
 # 1. Refresh data seperti biasa (lokal)
@@ -44,11 +64,15 @@ python -m src.cli compute-core
 python scripts/publish_database_release.py
 ```
 
-Lalu di share.streamlit.io, buka app ini → menu "⋮" → **Reboot app**
-(atau tunggu — app juga otomatis reboot kalau ada push ke `main`).
-Reboot diperlukan karena database cuma di-download SEKALI saat app
-start, bukan dicek ulang tiap kali halaman dibuka — konsisten dengan
-cara kerja yang kamu mau ("dashboard emang cuma display", bukan live-sync).
+### Setelah keduanya: reboot app
+
+Buka share.streamlit.io → app ini → menu "⋮" → **Reboot app**. Ini
+masih manual — publish ke GitHub Release (baik dari workflow atau
+lokal) TIDAK memicu auto-reboot Streamlit Cloud (itu cuma terjadi
+untuk push ke branch `main`, bukan Release baru). Reboot diperlukan
+karena database cuma di-download SEKALI saat app start, bukan dicek
+ulang tiap kali halaman dibuka — konsisten dengan cara kerja yang kamu
+mau ("dashboard emang cuma display", bukan live-sync).
 
 ## Kalau app tidak menampilkan data setelah deploy
 
@@ -66,6 +90,15 @@ Cek di log app (share.streamlit.io → app ini → "Manage app" → lihat log):
 - `scripts/publish_database_release.py` — upload database ke Release
   (pakai `gh` CLI, harus sudah `gh auth login`)
 - `.streamlit/secrets.toml.example` — daftar field secrets yang dibutuhkan
+
+### Perlindungan data Eka manual
+
+Refresh registry memperbarui RS manual tanpa menghapus ID, dokter, atau jadwalnya.
+Pipeline penuh menolak berjalan jika snapshot Eka lokal tidak ada atau kosong,
+sebelum menghapus data lama. Snapshot manual tetap tidak dimasukkan ke Git.
+Untuk memulihkan Eka saja dari snapshot terbaru, dengan backup database dan
+penghitungan ulang skor, jalankan `python scripts/restore_eka_snapshot.py`.
+Sesudah validasi, unggah database rilis dan reboot app seperti alur di atas.
 
 ### Planner mingguan di Streamlit
 

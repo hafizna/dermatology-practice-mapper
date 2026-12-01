@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from src.scrapers.emc import EmcScraper, _is_jabodetabek_branch, _parse_appointment_link, _parse_doctor_cards
+from src.scrapers.base import StructureChangedError
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -88,3 +89,27 @@ def test_is_jabodetabek_branch_matching():
     assert _is_jabodetabek_branch("RS EMC Alam Sutera") is True
     assert _is_jabodetabek_branch("RS EMC Cibitung") is True
     assert _is_jabodetabek_branch("RS EMC Semarang") is False
+
+
+def test_changed_speciality_slug_is_discovered_from_navigation(monkeypatch):
+    fixture = (FIXTURES / "emc_dermatology_listing.html").read_text(encoding="utf-8")
+    visited = []
+
+    def fake_get(self, url, **kwargs):
+        visited.append(url)
+        if url.endswith("/id"):
+            return '<a href="/id/specialities/new-official-slug">Dermatologi Kulit dan Kelamin</a>'
+        if url.endswith("new-official-slug"):
+            return fixture
+        return '{"status":404,"message":"Not found.","results":null}'
+
+    monkeypatch.setattr(EmcScraper, "_get_html", fake_get)
+    records = EmcScraper(use_cache=False).fetch_all_dermatology_doctors()
+    assert len(records) == 1
+    assert visited[-1] == "https://www.emc.id/id/specialities/new-official-slug"
+
+
+def test_missing_speciality_does_not_report_zero_doctors(monkeypatch):
+    monkeypatch.setattr(EmcScraper, "_get_html", lambda *args, **kwargs: "<html></html>")
+    with pytest.raises(StructureChangedError):
+        EmcScraper(use_cache=False).fetch_all_dermatology_doctors()

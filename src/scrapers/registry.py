@@ -21,6 +21,7 @@ from src.scrapers.brawijaya import BrawijayaScraper
 from src.scrapers.columbia_asia import ColumbiaAsiaScraper
 from src.scrapers.emc import EmcScraper
 from src.scrapers.hermina import HerminaScraper
+from src.scrapers.mandaya import MandayaScraper
 from src.scrapers.mayapada import MayapadaScraper
 from src.scrapers.mitra_keluarga import MitraKeluargaScraper
 from src.scrapers.primaya import PrimayaScraper
@@ -38,6 +39,7 @@ log = get_logger(__name__)
 # exists yet (that's tracked separately, see Fase 3 target list).
 ADAPTERS: dict[str, object] = {
     "siloam": SiloamScraper,
+    "mandaya": MandayaScraper,
     "mitra_keluarga": MitraKeluargaScraper,
     "hermina": HerminaScraper,
     "primaya": PrimayaScraper,

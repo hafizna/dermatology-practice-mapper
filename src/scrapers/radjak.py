@@ -88,7 +88,7 @@ def _parse_doctor_cards(html: str) -> list[RawDoctorRecord]:
             day_text = day_node.text(separator=" ", strip=True)
             if normalize_day_of_week(day_text, source="radjak") is None:
                 continue
-            time_text = time_node.text(separator=" ", strip=True)
+            time_text = time_node.text(separator=" ", strip=True).strip()
             if not time_text or time_text == "-":
                 continue
             schedule_entries.append({"day_text": day_text, "time_text": time_text})

@@ -324,6 +324,20 @@ doctor_schedule_sources:
       ditambahkan manual ke config/manual_hospitals.csv dengan koordinat
       dari API resmi ini.
 
+  mandaya:
+    tier: tier_1
+    display_name: "Mandaya"
+    base_urls:
+      - "https://mandayahospitalgroup.com"
+    requires_js: false
+    access_status: "accessible"
+    notes: >
+      Verified 2026-10-16: robots.txt has no restrictions. Public GET
+      /wp-admin/admin-ajax.php?action=get_spesial_adv&spesialis=kulit-dan-kelamin
+      supplies branch-scoped weekly schedules. WordPress lima/dokter/id
+      API lacks branch/time evidence. Puri included; Karawang excluded
+      from Jabodetabek. Fail closed if result count exceeds parsed cards.
+
 aggregator_sources:
   alodokter:
     tier: tier_2

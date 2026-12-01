@@ -421,3 +421,42 @@ class ScrapeLog(Base):
     scraper_version: Mapped[str | None] = mapped_column(String, nullable=True)
     started_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# Clinic discovery (Google Places keyword search): kandidat mentah, belum
+# difilter. Kategori & enrichment diisi tahap berikutnya; NULL = belum diketahui.
+# ---------------------------------------------------------------------------
+
+
+class ClinicCandidate(Base):
+    __tablename__ = "clinic_candidates_raw"
+
+    place_id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    address: Mapped[str | None] = mapped_column(String, nullable=True)
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lon: Mapped[float | None] = mapped_column(Float, nullable=True)
+    region: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    area: Mapped[str | None] = mapped_column(String, nullable=True)
+    primary_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    types: Mapped[str | None] = mapped_column(Text, nullable=True)
+    business_status: Mapped[str | None] = mapped_column(String, nullable=True)
+    maps_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    matched_keywords: Mapped[str | None] = mapped_column(Text, nullable=True)
+    keyword_hits: Mapped[int] = mapped_column(Integer, default=0)
+    category: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    brand: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    enriched_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    category_confidence: Mapped[str | None] = mapped_column(String, nullable=True)
+    rating: Mapped[float | None] = mapped_column(Float, nullable=True)
+    review_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    website: Mapped[str | None] = mapped_column(String, nullable=True)
+    phone: Mapped[str | None] = mapped_column(String, nullable=True)
+    ig_handle: Mapped[str | None] = mapped_column(String, nullable=True)
+    ig_followers: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    specialist_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String, default="google_places_text_search")
+    first_seen_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    last_seen_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

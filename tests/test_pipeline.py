@@ -506,3 +506,15 @@ def test_full_pipeline_multi_branch_doctor_gets_only_own_branch_schedule(db_sess
     assert by_hospital_id[h1.id].schedule_slots[0].day_of_week == 0  # Monday
     assert len(by_hospital_id[h2.id].schedule_slots) == 2
     assert {s.day_of_week for s in by_hospital_id[h2.id].schedule_slots} == {1, 2}  # Tuesday, Wednesday
+
+
+def test_pipeline_missing_eka_snapshot_does_not_clear_database(monkeypatch):
+    from scripts import run_pipeline_all
+
+    monkeypatch.setattr(run_pipeline_all.eka_module, 'fetch_all_dermatology_doctors', lambda **kwargs: [])
+
+    def unexpected_database_access():
+        raise AssertionError('Missing manual input must abort before deleting data')
+
+    monkeypatch.setattr(run_pipeline_all, 'session_scope', unexpected_database_access)
+    assert run_pipeline_all.main() is False

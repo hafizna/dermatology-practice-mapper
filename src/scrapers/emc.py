@@ -43,12 +43,12 @@ caveat — site behavior can change without notice).
 
 from __future__ import annotations
 
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 from selectolax.parser import HTMLParser
 
 from src.logging_setup import get_logger
-from src.scrapers.base import BaseScraper, HospitalRef, RawDoctorRecord
+from src.scrapers.base import BaseScraper, HospitalRef, RawDoctorRecord, StructureChangedError
 
 log = get_logger(__name__)
 
@@ -154,6 +154,23 @@ class EmcScraper(BaseScraper):
             cache_key="dermatology_listing",
         )
         cards = _parse_doctor_cards(html)
+        if not cards:
+            # The speciality slug changed in October 2026. Discover its current
+            # official link from navigation rather than interpreting a stale
+            # URL's JSON "Not found" response as zero dermatologists.
+            homepage = self._get_html(f"{SITE_BASE}/id", hospital_slug="_group", cache_key="speciality_navigation")
+            candidates = set()
+            for link in HTMLParser(homepage).css('a[href*="/specialities/"]'):
+                label = link.text(strip=True).lower()
+                url = urljoin(SITE_BASE, link.attributes.get("href", ""))
+                if ("dermatologi" in label or "kulit" in label) and urlparse(url).netloc == urlparse(SITE_BASE).netloc:
+                    candidates.add(url)
+            if len(candidates) != 1:
+                raise StructureChangedError("EMC dermatology listing unavailable; no unambiguous navigation link")
+            html = self._get_html(candidates.pop(), hospital_slug="_group", cache_key="dermatology_listing_discovered")
+            cards = _parse_doctor_cards(html)
+            if not cards:
+                raise StructureChangedError("EMC official dermatology listing contains no recognizable doctor cards")
         log.info("emc_dermatology_doctors_found_network_wide", count=len(cards))
 
         records: list[RawDoctorRecord] = []

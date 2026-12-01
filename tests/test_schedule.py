@@ -10,6 +10,8 @@ and the per-source structured-entry parsers.
 
 from __future__ import annotations
 
+import pytest
+
 from src.parsing.schedule import (
     ParsedScheduleSlot,
     normalize_day_of_week,
@@ -638,3 +640,24 @@ def test_sentra_medika_missing_day_is_low_confidence_not_dropped():
     assert len(slots) == 1
     assert slots[0].day_of_week is None
     assert slots[0].parse_confidence == "low"
+
+
+@pytest.mark.parametrize('raw,expected', [
+    ('Poliklinik Reguler: 14.00-16.00; Poliklinik Eksekutif: 16.00-19.00', [('14:00','16:00'),('16:00','19:00')]),
+    ('Poliklinik Reguler: 08.00-10.00, Poliklinik Eksekutif: 10.00-12.00', [('08:00','10:00'),('10:00','12:00')]),
+    ('Poli Reguler 13.00 - 15.00 | Poli Eksekutif 15.00 - 21.00', [('13:00','15:00'),('15:00','21:00')]),
+    ('Poli Eksekutif 11:00 - 14:00 | Poli Reguler 14.00 - 15.30', [('11:00','14:00'),('14:00','15:30')]),
+])
+def test_primaya_labelled_clinic_sessions_are_separate(raw, expected):
+    html = f'<div class="schedule-item"><div class="schedule-hospital">Primaya Hospital Test</div><div class="schedule-day-row"><span class="schedule-day-label">Senin</span><span class="schedule-day-time">{raw}<br/>(Tatap Muka)</span></div></div>'
+    grouped = parse_schedule_entries_by_hospital([{'raw_html':html}], source='primaya')
+    slots = grouped['Primaya Hospital Test']
+    assert [(s.start_time,s.end_time) for s in slots] == expected
+    assert all(s.parse_confidence == 'high' for s in slots)
+
+
+def test_primaya_unlabelled_overlapping_ranges_stay_ambiguous():
+    html = '<div class="schedule-day-row"><span class="schedule-day-label">Senin</span><span class="schedule-day-time">12:00-21:00, 17:00-21:00</span></div>'
+    slots = parse_schedule_entries([{'raw_html':html}], source='primaya')
+    assert len(slots) == 1
+    assert slots[0].parse_confidence == 'low'

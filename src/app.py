@@ -38,6 +38,7 @@ from streamlit_folium import st_folium
 from src.db import get_engine
 from src.deploy_data import ensure_database_present
 from src.planning.ui import render_planner
+from src.discovery.ui import render_clinics
 from src.map_categories import (
     MAP_METRICS,
     calculate_category_boundaries,
@@ -372,11 +373,12 @@ if min_completeness > 0:
 
 st.sidebar.caption(f"{len(filtered)} dari {len(df)} RS di universe '{universe}' cocok filter.")
 
-tab_ranking, tab_heatmap, tab_map, tab_planner, tab_quality = st.tabs(
+tab_ranking, tab_heatmap, tab_map, tab_clinics, tab_planner, tab_quality = st.tabs(
     [
         "📊 Ranking",
         "🗓️ Heatmap Jadwal",
         "🗺️ Peta",
+        "💆 Klinik",
         "Rencana Mingguan",
         "🔍 Data Quality",
     ]
@@ -636,6 +638,9 @@ perlu didiskusikan ulang, bukan salah hitung.
 # ---------------------------------------------------------------------
 # Weekly practice / commute / future-school scenarios.
 # ---------------------------------------------------------------------
+
+with tab_clinics:
+    render_clinics(_get_engine())
 
 with tab_planner:
     render_planner(_get_engine())

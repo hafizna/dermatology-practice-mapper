@@ -288,3 +288,34 @@ def test_replace_manual_hospitals_is_idempotent(in_memory_engine):
         ).all()
         assert len(rows) == 16
         assert all(row.is_preferred_group for row in rows)
+
+
+def test_manual_registry_refresh_preserves_doctors_and_schedules(in_memory_engine):
+    from sqlalchemy.orm import Session
+    from src.models import Doctor, Hospital, ScheduleSlot, ParseConfidence
+
+    with Session(in_memory_engine) as session:
+        _replace_manual_hospitals(session, ["Eka Hospital"])
+        hospital = session.query(Hospital).filter_by(name="EKA Hospital Depok").one()
+        hospital_id = hospital.id
+        hospital.has_dermatology_service = True
+        doctor = Doctor(hospital_id=hospital_id, raw_name="dr. Contoh, Sp.DVE")
+        session.add(doctor)
+        session.flush()
+        doctor_id = doctor.id
+        slot = ScheduleSlot(hospital_id=hospital_id, doctor_id=doctor_id,
+                            day_of_week=0, start_time="16:00", end_time="18:00",
+                            raw_text="Senin 16:00-18:00", parse_confidence=ParseConfidence.HIGH)
+        session.add(slot)
+        session.commit()
+        slot_id = slot.id
+        hospital.address = "outdated address"
+        _replace_manual_hospitals(session, ["Eka Hospital"])
+        session.commit()
+        session.expire_all()
+        refreshed = session.query(Hospital).filter_by(name="EKA Hospital Depok").one()
+        assert refreshed.id == hospital_id
+        assert refreshed.address != "outdated address"
+        assert refreshed.has_dermatology_service is True
+        assert session.get(Doctor, doctor_id).hospital_id == hospital_id
+        assert session.get(ScheduleSlot, slot_id).doctor_id == doctor_id

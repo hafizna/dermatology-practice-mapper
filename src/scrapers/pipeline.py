@@ -178,6 +178,11 @@ def _hospital_names_primaya(record: RawDoctorRecord) -> list[str]:
     if by_hospital:
         return list(by_hospital.keys())
 
+    if record.raw_payload.get("listing_hospital"):
+        return [record.raw_payload["listing_hospital"]]
+    if record.raw_payload.get("listing_hospitals"):
+        return list(record.raw_payload["listing_hospitals"])
+
     # Doctor-scoped verified fallback for an empty schedule response. This
     # is deliberately keyed by source URL: globally mapping a bare card
     # location such as "Bekasi" would conflate several Primaya branches.
@@ -245,6 +250,7 @@ _HOSPITAL_NAME_EXTRACTORS = {
     "rs_premier": _hospital_names_rs_premier,
     "columbia_asia": _hospital_names_columbia_asia,
     "radjak": _hospital_names_radjak,
+    "mandaya": _hospital_names_radjak,
     "primaya": _hospital_names_primaya,
     "eka": _hospital_names_eka,
     "sentra_medika": _hospital_names_sentra_medika,

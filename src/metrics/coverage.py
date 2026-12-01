@@ -62,8 +62,9 @@ log = get_logger(__name__)
 # A zero-doctor branch can only become CONFIRMED_ZERO when its group
 # source is exhaustive at branch level. Primaya's official search is a
 # documented lower-bound feed: pagination breaks while results remain,
-# so absence from that scrape cannot prove a real zero.
-_GROUPS_WITH_INCOMPLETE_DOCTOR_LISTS = frozenset({"Primaya"})
+# so absence from that scrape cannot prove a real zero. Eka uses dated
+# manual snapshots; missing branch records likewise cannot prove absence.
+_GROUPS_WITH_INCOMPLETE_DOCTOR_LISTS = frozenset({"Primaya", "Eka Hospital"})
 
 SLOT_MINUTES = 30
 DAY_START_MINUTES = 7 * 60  # 07:00

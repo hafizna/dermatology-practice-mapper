@@ -355,16 +355,17 @@ def test_hospital_never_scraped_with_zero_doctors_is_unknown(db_session, monkeyp
     assert metrics.n_dermatologists_unique is None
 
 
-def test_incomplete_primaya_listing_cannot_turn_missing_branch_into_confirmed_zero(
-    db_session, monkeypatch
+@pytest.mark.parametrize("group", ["Primaya", "Eka Hospital"])
+def test_incomplete_listing_cannot_turn_missing_branch_into_confirmed_zero(
+    db_session, monkeypatch, group
 ):
     monkeypatch.setattr("src.metrics.coverage.session_scope", lambda: _session_scope_ctx(db_session))
     h_with_doctors = _make_hospital(db_session, "Primaya Cabang Dengan Dokter")
-    h_with_doctors.preferred_rank_group = "Primaya"
+    h_with_doctors.preferred_rank_group = group
     _make_doctor(db_session, h_with_doctors.id, "budi santoso")
 
     h_missing = _make_hospital(db_session, "Primaya Cabang Tidak Muncul")
-    h_missing.preferred_rank_group = "Primaya"
+    h_missing.preferred_rank_group = group
     db_session.flush()
 
     build_coverage_matrix()

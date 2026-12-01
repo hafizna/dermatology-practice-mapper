@@ -52,7 +52,8 @@ def fetch_registry_command(source: str) -> None:
     """Fase 1 — Hospital Master Registry (Overpass + Kemkes + dedup)."""
     from src.registry.merge import run_registry_pipeline
 
-    run_registry_pipeline(source=source)
+    if not run_registry_pipeline(source=source):
+        sys.exit(1)
 
 
 @cli.command("scrape")

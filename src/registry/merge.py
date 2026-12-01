@@ -327,52 +327,56 @@ def _apply_display_alias_overrides(session) -> int:
 
 
 def _replace_manual_hospitals(session, preferred_groups: list[str]) -> int:
-    """Replace the curated non-OSM facility rows idempotently.
+    """Update curated facilities without deleting their clinical data.
 
-    These rows represent complete facilities missing from the current OSM
-    snapshot, not aliases for an existing row.  Deleting through the ORM (as
-    opposed to a bulk delete) preserves relationship cascades when a registry
-    rebuild is run after a previous doctor pipeline.
+    Keep stable hospital IDs: deleting a facility cascades to its doctors,
+    schedules and metrics. Removing a curated facility requires a separate,
+    deliberate migration, rather than silently losing its history here.
     """
-    for existing in session.query(Hospital).filter(
+    existing_by_name = {row.name.casefold(): row for row in session.query(Hospital).filter(
         Hospital.source_tier == SourceTier.TIER_3_MANUAL
-    ).all():
-        session.delete(existing)
-    session.flush()
+    ).all()}
 
     records = load_manual_hospitals()
     for rec in records:
         is_preferred = rec.group in preferred_groups
-        session.add(
-            Hospital(
-                name=rec.name,
-                name_normalized=normalize_hospital_name(rec.name),
-                aliases_json="[]",
-                group=rec.group,
-                ownership=rec.ownership,
-                hospital_class=None,
-                hospital_type=rec.hospital_type,
-                address=rec.address,
-                kota_kab=rec.kota_kab,
-                lat=rec.lat,
-                lon=rec.lon,
-                geocode_source=rec.geocode_source,
-                geocode_confidence=rec.geocode_confidence,
-                website=rec.website,
-                source_url=rec.source_url,
-                source_tier=SourceTier.TIER_3_MANUAL,
-                scraped_at=rec.verified_at,
-                data_status=DataStatus.MANUAL,
-                is_preferred_group=is_preferred,
-                preferred_rank_group=rec.group if is_preferred else None,
-                has_dermatology_service=None,
-            )
+        hospital = existing_by_name.get(rec.name.casefold())
+        if hospital is None:
+            hospital = Hospital(name=rec.name, name_normalized=normalize_hospital_name(rec.name))
+            session.add(hospital)
+        values = dict(
+            name=rec.name,
+            name_normalized=normalize_hospital_name(rec.name),
+            group=rec.group,
+            ownership=rec.ownership,
+            hospital_type=rec.hospital_type,
+            address=rec.address,
+            kota_kab=rec.kota_kab,
+            lat=rec.lat,
+            lon=rec.lon,
+            geocode_source=rec.geocode_source,
+            geocode_confidence=rec.geocode_confidence,
+            website=rec.website,
+            source_url=rec.source_url,
+            source_tier=SourceTier.TIER_3_MANUAL,
+            scraped_at=rec.verified_at,
+            data_status=DataStatus.MANUAL,
+            is_preferred_group=is_preferred,
+            preferred_rank_group=rec.group if is_preferred else None,
         )
+        for field, value in values.items():
+            setattr(hospital, field, value)
     session.flush()
     return len(records)
 
 
-def run_registry_pipeline(source: str = "all") -> None:
+def run_registry_pipeline(source: str = "all") -> bool:
+    """Returns True on success, False if no OSM data could be fetched at
+    all (e.g. the Overpass mirror is down/timing out) — the CLI and the
+    CI refresh workflow use this to avoid publishing a database built
+    from an empty/incomplete registry pull (see .github/workflows/
+    refresh-data.yml and scripts/run_pipeline_all.py's analogous gate).
+    """
     init_db()
     prefs = get_hospital_preferences()
 
@@ -385,7 +389,7 @@ def run_registry_pipeline(source: str = "all") -> None:
     if not osm_records:
         log.error("registry_pipeline_no_data", source=source)
         print("Tidak ada data registry yang berhasil diambil. Lihat log di atas.")
-        return
+        return False
 
     deduped, unresolved = _dedup_osm_records(osm_records)
     group_overrides = _load_preferred_group_overrides()
@@ -514,6 +518,7 @@ def run_registry_pipeline(source: str = "all") -> None:
             print(f"  [{u.score:.0f}] {u.name_a!r}  <->  {u.name_b!r}")
 
     _write_reports(deduped, unresolved, report)
+    return True
 
 
 def _write_reports(
