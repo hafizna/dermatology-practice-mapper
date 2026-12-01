@@ -85,23 +85,35 @@ def render_clinics(engine) -> None:
     m2.metric("Brand", f"{f['brand'].nunique():,}")
     m3.metric("Sudah punya data review", f"{f['enriched_at'].notna().sum():,}")
 
+    f = f.assign(instagram=f["ig_handle"].map(lambda h: f"https://instagram.com/{h}" if isinstance(h, str) and h else None))
+    st.caption("IG diambil dari link di website klinik (belum diverifikasi). Spesialis kulit = jumlah dokter "
+               "bergelar SpKK/SpDV(E) yang tertulis di website: batas bawah, kosong = website tidak terbaca.")
+    ig_col = st.column_config.LinkColumn("instagram", display_text=r"https://instagram\.com/(.*)")
     view_brand = st.toggle("Ringkas per brand", value=False)
     if view_brand:
         g = (f.groupby("brand", dropna=False)
              .agg(cabang=("place_id", "count"), total_review=("review_count", "sum"),
-                  rating=("rating", "mean"), wilayah=("region", lambda s: ", ".join(sorted(set(s.dropna())))),
+                  rating=("rating", "mean"), spesialis=("specialist_count", "max"),
+                  instagram=("instagram", lambda s: next((x for x in s if x), None)),
+                  ig_followers=("ig_followers", "max"),
+                  wilayah=("region", lambda s: ", ".join(sorted(set(s.dropna())))),
                   contoh=("name", "first"), website=("website", lambda s: next((x for x in s if x), None)))
              .reset_index().sort_values("total_review", ascending=False))
         st.dataframe(g, hide_index=True, width="stretch", column_config={
             "rating": st.column_config.NumberColumn(format="%.2f"),
+            "spesialis": st.column_config.NumberColumn("spesialis kulit"),
+            "instagram": ig_col,
             "website": st.column_config.LinkColumn()})
     else:
         t = f.sort_values("review_count", ascending=False, na_position="last")
         st.dataframe(t[["name", "brand", "category", "region", "area", "review_count", "rating",
-                        "website", "maps_url"]], hide_index=True, width="stretch", column_config={
+                        "specialist_count", "instagram", "ig_followers", "website", "maps_url"]],
+                     hide_index=True, width="stretch", column_config={
             "category": st.column_config.TextColumn("kategori"),
             "review_count": st.column_config.NumberColumn("review"),
             "rating": st.column_config.NumberColumn(format="%.1f"),
+            "specialist_count": st.column_config.NumberColumn("spesialis kulit"),
+            "instagram": ig_col,
             "website": st.column_config.LinkColumn(),
             "maps_url": st.column_config.LinkColumn("maps", display_text="buka")})
 
